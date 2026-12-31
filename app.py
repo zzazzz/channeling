@@ -10,6 +10,11 @@ Sumber data: `mart.zip` hasil notebook Analisis_Cashloan_Channeling (bagian eksp
 File dicari otomatis di folder app.py, di `hasil_analisis/`, dan satu tingkat di atasnya.
 Bisa juga diunggah lewat sidebar.
 
+Untuk deploy tanpa data di GitHub, isi Secrets (di komputer: .streamlit/secrets.toml):
+    sandi    = "kata sandi aplikasi"
+    data_url = "https://huggingface.co/datasets/USERNAME/NAMA-DATASET/resolve/main/mart.zip"
+    hf_token = "token Hugging Face tipe Read"
+
 Isi mart:
     cube.csv.gz    : agregat per tahun, bulan, area, cabang, kendaraan, program, channel, jenis aplikasi
     sources.csv.gz : agregat per sumber order (AXI/partner), identitas sudah diganti angka
@@ -19,6 +24,7 @@ Semua angka neto pembatalan. Tidak ada data pribadi nasabah.
 """
 from __future__ import annotations
 
+import hmac
 import inspect
 import io
 import json
@@ -30,6 +36,7 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import requests
 import streamlit as st
 
 # =============================================================================
@@ -174,6 +181,60 @@ def cari_mart():
         return None, None
     _, lokasi, isi = max(ada)
     return isi, lokasi
+
+
+def rahasia(nama: str) -> str:
+    """Nilai dari Secrets; kosong bila tidak diisi atau file secrets tidak ada."""
+    try:
+        return str(st.secrets.get(nama, ""))
+    except FileNotFoundError:
+        return ""
+
+
+def cek_sandi():
+    """Tahan aplikasi sampai kata sandi benar.
+
+    Wajib bila data diambil otomatis; dilewati saat dijalankan lokal tanpa Secrets.
+    """
+    benar = rahasia("sandi")
+    if not benar:
+        if rahasia("data_url"):
+            st.error("`sandi` belum diisi di Secrets. Aplikasi dikunci agar data tidak terbuka untuk umum.")
+            st.stop()
+        return
+    if st.session_state.get("masuk"):
+        return
+    st.title("Sales Performance · Cashloan Channeling")
+    with st.form("form_sandi"):
+        isian = st.text_input("Kata sandi", type="password")
+        kirim = st.form_submit_button("Masuk")
+    if kirim:
+        if hmac.compare_digest(isian.encode(), benar.encode()):
+            st.session_state["masuk"] = True
+            st.rerun()
+        st.error("Kata sandi salah.")
+    st.stop()
+
+
+@st.cache_data(ttl=3600, show_spinner="Mengambil data…")
+def unduh_mart(url: str, token: str) -> bytes:
+    """Ambil mart.zip dari penyimpanan privat. Disimpan di cache selama 1 jam."""
+    r = requests.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=60)
+    r.raise_for_status()
+    return r.content
+
+
+def ambil_mart():
+    """(isi, asal): dari data_url bila diisi, selain itu cari file lokal."""
+    url = rahasia("data_url")
+    if not url:
+        return cari_mart()
+    try:
+        return unduh_mart(url, rahasia("hf_token")), "Penyimpanan privat"
+    except requests.RequestException as e:
+        kode = getattr(e.response, "status_code", None)
+        st.error("Data gagal diambil" + (f" (HTTP {kode})" if kode else "") + ". Cek data_url dan hf_token.")
+        st.stop()
 
 
 @st.cache_data
@@ -2187,6 +2248,7 @@ HALAMAN = {
 
 def main():
     st.markdown(CSS, unsafe_allow_html=True)
+    cek_sandi()
     st.sidebar.markdown("## 📊 Channeling")
     halaman = st.sidebar.radio("Halaman", list(HALAMAN), label_visibility="collapsed", key="halaman")
 
@@ -2195,7 +2257,7 @@ def main():
         if unggah:
             isi, asal = unggah.getvalue(), unggah.name + " (diunggah)"
         else:
-            isi, asal = cari_mart()
+            isi, asal = ambil_mart()
         if asal:
             st.caption(asal)
 
