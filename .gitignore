@@ -1,0 +1,7 @@
+mart.zip
+hasil_analisis/
+*.parquet
+*.xlsx
+*.csv
+*.csv.gz
+*.ipynb
